@@ -650,6 +650,7 @@
     <button class="navBtn active" data-panel="leltar">Leltár</button>
     <button class="navBtn" data-panel="history">Korábbi leltárak</button>
     <button class="navBtn" data-panel="itemhistory">Cikk előzmény</button>
+    <button class="navBtn" data-panel="esemenynaplo">Eseménynapló</button>
     <button class="navBtn" data-panel="users">Felhasználók</button>
   </nav>
 
@@ -719,6 +720,23 @@
       </div>
     </div>
     <div id="itemHistoryResults"></div>
+  </div>
+
+  <!-- ESEMÉNYNAPLÓ -->
+  <div class="panel" id="panel-esemenynaplo">
+    <div class="card">
+      <div class="row" style="justify-content:space-between; align-items:center;">
+        <div class="cardTitle" style="margin-bottom:0;">Eseménynapló</div>
+        <button class="btn" id="esemenynaploRefreshBtn" style="font-size:12px; padding:6px 12px;">Frissítés</button>
+      </div>
+      <div class="metaLine" style="margin:8px 0 4px;">
+        Időrendben (legújabb felül) minden adatot módosító művelet: szektor-átnevezés, ütközés-döntés,
+        ismeretlen tétel törlése, vonalkód-javítás, admin-módosítás és a szkenneren újrakezdett szektor.
+        Minden sornál látszik, ki, mikor, mit csinált és mit változtatott — és a „Visszavonás" gombbal
+        az eredeti állapot visszaállítható (amíg a leltár nincs lezárva).
+      </div>
+      <div id="esemenynaploList"></div>
+    </div>
   </div>
 
   <!-- FELHASZNÁLÓK -->
@@ -1042,6 +1060,7 @@ document.querySelectorAll(".navBtn").forEach(btn => {
     if (btn.dataset.panel === "leltar" && !activeLeltarakLoaded) loadActiveLeltarak();
     if (btn.dataset.panel === "history" && !historyLoaded) loadHistory();
     if (btn.dataset.panel === "users" && !usersLoaded) loadAdminUsers();
+    if (btn.dataset.panel === "esemenynaplo") loadEsemenynaplo();
   });
 });
 
@@ -2662,8 +2681,15 @@ function bindConflictButtons_(wrapEl, leltarId, container, opts) {
       if (ujSzam === regi) { showToast("Ez ugyanaz a szektorszám.", "warn"); return; }
       btn.disabled = true; btn.textContent = "Átnevezés…";
       try {
-        const res = await apiPost({ action: "rename_sector_group", leltar_id: leltarId,
+        let res = await apiPost({ action: "rename_sector_group", leltar_id: leltarId,
           regi_szektor: regi, uj_szektor: ujSzam, sessionek: sessionek });
+        // A cél szektor már foglalt: a szerver nem módosított semmit, előbb jóváhagyást kér.
+        if (res && res.megerosites_kell) {
+          const igen = await showConfirm(res.uzenet, { yesLabel: "Mégis átnevezem" });
+          if (!igen) { btn.disabled = false; btn.textContent = "Átnevezem a szektort"; return; }
+          res = await apiPost({ action: "rename_sector_group", leltar_id: leltarId,
+            regi_szektor: regi, uj_szektor: ujSzam, sessionek: sessionek, megerositve: true });
+        }
         if (res.error) {
           showToast("Hiba: " + res.error, "error");
           btn.disabled = false; btn.textContent = "Átnevezem a szektort";
@@ -5015,6 +5041,151 @@ el("addUserBtn").addEventListener("click", async () => {
   btn.disabled = false;
   btn.textContent = "Hozzáadás";
 });
+
+/* =========================================================================
+   ESEMÉNYNAPLÓ — időrendben minden adatot módosító művelet: mi történt,
+   ki csinálta, mit változtatott, és (ahol lehet) visszavonás.
+   ========================================================================= */
+let esemenynaploLoaded = false;
+const ESEMENY_TIPUS_NEV_ = {
+  szektor_atnevezes: "Szektor átnevezése",
+  szektor_dontes: "Ütközés-döntés",
+  ismeretlen_torles: "Ismeretlen tétel törlése",
+  vonalkod_javitas: "Vonalkód-javítás",
+  admin_mennyiseg: "Admin-módosítás",
+  szektor_ujrakezdes: "Szektor újrakezdése (szkenner)",
+  visszavonas: "Visszavonás",
+};
+
+function esemenyIdo_(ms) {
+  if (!ms) return "—";
+  const d = new Date(Number(ms));
+  return d.toLocaleDateString("hu-HU") + " " + d.toLocaleTimeString("hu-HU", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+function usIdo_(us) {
+  const n = Number(us);
+  if (!isFinite(n) || !n) return "—";
+  return new Date(n / 1000).toLocaleTimeString("hu-HU", { hour: "2-digit", minute: "2-digit" });
+}
+
+function esemenySorokTabla_(sorok, nevek, cim) {
+  if (!sorok || !sorok.length) return "";
+  nevek = nevek || {};
+  return `<div style="margin-top:8px;">
+    <div style="font-size:12px; font-weight:700; margin-bottom:4px;">${escapeHtml(cim)}</div>
+    <div style="overflow-x:auto;"><table style="width:100%; border-collapse:collapse; font-size:12px;">
+      <thead><tr style="text-align:left; color:var(--text-dim);">
+        <th style="padding:3px 6px;">Szektor</th><th style="padding:3px 6px;">Vonalkód</th>
+        <th style="padding:3px 6px;">Termék</th><th style="padding:3px 6px; text-align:right;">Db</th>
+        <th style="padding:3px 6px;">Ki</th><th style="padding:3px 6px;">Beolvasva</th></tr></thead>
+      <tbody>${sorok.map(s => `<tr style="border-top:1px solid var(--line);">
+        <td style="padding:3px 6px;">${escapeHtml(s.szektor || "")}</td>
+        <td style="padding:3px 6px; font-family:monospace;">${escapeHtml(s.vonalkod || "")}</td>
+        <td style="padding:3px 6px;">${escapeHtml(nevek[String(s.vonalkod || "").replace(/^0+/, "")] || "")}</td>
+        <td style="padding:3px 6px; text-align:right;">${escapeHtml(String(s.mennyiseg))}</td>
+        <td style="padding:3px 6px;">${escapeHtml(s.felhasznalo || "")}</td>
+        <td style="padding:3px 6px;">${escapeHtml(usIdo_(s.us))}</td></tr>`).join("")}</tbody>
+    </table></div></div>`;
+}
+
+function esemenyKartyaHtml_(ev) {
+  const a = ev.adat || {};
+  const tipusNev = ESEMENY_TIPUS_NEV_[ev.tipus] || ev.tipus;
+  const visszavonva = !!ev.visszavonva_ms;
+  let reszletek = "";
+  if (ev.tipus === "szektor_atnevezes") {
+    reszletek += esemenySorokTabla_(a.sorok, a.nevek, `Áthelyezett beolvasások (${a.regi}. → ${a.uj}. szektor)`);
+  } else if (ev.tipus === "ismeretlen_torles" || ev.tipus === "szektor_ujrakezdes") {
+    reszletek += esemenySorokTabla_(a.sorok, a.nevek, "Törölt beolvasások");
+  } else if (ev.tipus === "vonalkod_javitas") {
+    reszletek += esemenySorokTabla_(a.sorok, a.nevek, `Érintett beolvasások (eredeti vonalkód: ${a.regi})`);
+  }
+  const allapot = visszavonva
+    ? `<div style="margin-top:8px; padding:8px 10px; border-radius:8px; background:var(--panel-2); font-size:12.5px;">
+         <b>↩ Visszavonva</b> · ${escapeHtml(esemenyIdo_(ev.visszavonva_ms))} · ${escapeHtml(ev.visszavonta || "")}
+         ${ev.visszavonas_megjegyzes ? `<div style="margin-top:3px; color:var(--text-dim);">${escapeHtml(ev.visszavonas_megjegyzes)}</div>` : ""}
+       </div>` : "";
+  const gomb = (ev.visszavonhato && !visszavonva && !ev.leltar_lezart)
+    ? `<button class="btn" data-undo-event="${escapeHtml(ev.esemeny_id)}" style="font-size:12px; padding:6px 12px;">↩ Visszavonás</button>` : "";
+  return `<div class="esemenyKartya" style="border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin-bottom:10px;
+      ${visszavonva ? "opacity:.75;" : ""} ${ev.tipus === "visszavonas" ? "border-style:dashed;" : ""}">
+    <div class="row" style="justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap;">
+      <div style="min-width:0; flex:1 1 300px;">
+        <div style="font-size:11.5px; color:var(--text-dim);">${escapeHtml(esemenyIdo_(ev.ms))} · ${escapeHtml(tipusNev)} · ${escapeHtml(ev.felhasznalo || "")}</div>
+        <div style="font-weight:700; margin:3px 0 4px;">${escapeHtml(ev.cim || tipusNev)}</div>
+        <div style="font-size:13px; white-space:pre-line;">${escapeHtml(ev.leiras || "")}</div>
+      </div>
+      <div>${gomb}</div>
+    </div>
+    ${reszletek ? `<details style="margin-top:6px;"><summary style="cursor:pointer; font-size:12.5px; color:var(--text-dim);">Részletek</summary>${reszletek}</details>` : ""}
+    ${allapot}
+  </div>`;
+}
+
+function renderEsemenynaplo_(esemenyek) {
+  const wrap = el("esemenynaploList");
+  if (!esemenyek.length) {
+    wrap.innerHTML = `<p class="emptyNote">Még nincs naplózott esemény.</p>`;
+    return;
+  }
+  // Leltáranként csoportosítva, azon belül a legújabb felül.
+  const csoportok = [];
+  const index = {};
+  esemenyek.forEach(ev => {
+    if (!(ev.leltar_id in index)) { index[ev.leltar_id] = csoportok.length; csoportok.push({ ev: ev, lista: [] }); }
+    csoportok[index[ev.leltar_id]].lista.push(ev);
+  });
+  wrap.innerHTML = csoportok.map(cs => `
+    <div style="margin:14px 0 8px; font-weight:700; font-size:13px;">
+      Leltár indítva: ${escapeHtml(cs.ev.leltar_inditva_ms ? esemenyIdo_(cs.ev.leltar_inditva_ms) : "ismeretlen")}
+      ${cs.ev.leltar_lezart ? `<span style="color:var(--text-dim); font-weight:400;">(lezárva — már nem módosítható)</span>` : ""}
+    </div>
+    ${cs.lista.map(esemenyKartyaHtml_).join("")}`).join("");
+
+  wrap.querySelectorAll("[data-undo-event]").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const id = btn.dataset.undoEvent;
+      const ev = esemenyek.find(x => x.esemeny_id === id);
+      let kerdes = `Biztosan visszavonod ezt: „${ev ? ev.cim : ""}"?`;
+      if (ev && ev.tipus === "szektor_atnevezes") {
+        kerdes += ` A(z) ${ev.adat.uj}. szektorból ${(ev.adat.sorok || []).length} beolvasás visszakerül a(z) ${ev.adat.regi}. szektorba.`;
+      }
+      if (ev && ev.tipus === "szektor_ujrakezdes") {
+        kerdes += " FIGYELEM: ha a tételeket a szkenneren másik szektorba tették át, a visszavonás után duplán számolódnak!";
+      }
+      if (!(await showConfirm(kerdes, { yesLabel: "Visszavonom", positive: true }))) return;
+      btn.disabled = true; btn.textContent = "Visszavonás…";
+      try {
+        const res = await apiPost({ action: "undo_event", esemeny_id: id });
+        if (res.error) {
+          showToast("Nem sikerült visszavonni: " + res.error, "error");
+          btn.disabled = false; btn.textContent = "↩ Visszavonás";
+        } else {
+          showToast(res.leiras || "Visszavonva.", "success");
+          loadEsemenynaplo();
+        }
+      } catch (e) {
+        showToast("Hiba: " + e.message, "error");
+        btn.disabled = false; btn.textContent = "↩ Visszavonás";
+      }
+    });
+  });
+}
+
+async function loadEsemenynaplo() {
+  const wrap = el("esemenynaploList");
+  if (!wrap) return;
+  if (!esemenynaploLoaded) wrap.innerHTML = `<div class="inlineLoading"><div class="spinner small"></div>Betöltés…</div>`;
+  try {
+    const res = await apiGet({ action: "event_log" });
+    if (res.error) throw new Error(res.error);
+    esemenynaploLoaded = true;
+    renderEsemenynaplo_(res.esemenyek || []);
+  } catch (e) {
+    wrap.innerHTML = `<p class="emptyNote">Hiba a betöltéskor: ${escapeHtml(e.message)}</p>`;
+  }
+}
+if (el("esemenynaploRefreshBtn")) el("esemenynaploRefreshBtn").addEventListener("click", loadEsemenynaplo);
 
 } catch (e) {
   alert("KRITIKUS HIBA a szkriptben: " + (e && e.stack ? e.stack : e));
