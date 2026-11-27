@@ -3117,7 +3117,7 @@ function buildRowPanels_(r, showCheckbox, isOpen) {
       </div>
     </div>` : "";
 
-  const notePanel = (showCheckbox && r.ismeretlen_tobblet) ? `
+  const notePanel = showCheckbox ? `
     <div id="${rowId}-notepanel" class="rowPanel" style="display:none;">
       <div class="row" style="gap:6px;">
         <input type="text" placeholder="Megjegyzés ehhez a tételhez" id="${rowId}-itemnote" style="flex:1 1 auto;">
@@ -3617,7 +3617,7 @@ function renderDiffRowHtml(r, showCheckbox, isOpen) {
     g.push(`<button class="btn rowActionBtn act-laurel" data-refresh-toggle="${escapeHtml(r.vonalkod)}">Készlet a Laurelből</button>`);
   }
   if (showCheckbox && r.ismeretlen_tobblet) g.push(`<button class="btn rowActionBtn act-barcode" data-barcode-toggle="${escapeHtml(r.vonalkod)}">Vonalkód javítása</button>`);
-  if (showCheckbox && r.ismeretlen_tobblet) g.push(`<button class="btn rowActionBtn act-note" data-note-toggle="${escapeHtml(r.vonalkod)}">Megjegyzés</button>`);
+  if (showCheckbox) g.push(`<button class="btn rowActionBtn act-note" data-note-toggle="${escapeHtml(r.vonalkod)}">Megjegyzés</button>`);
   const parok = pairIndex_[r.vonalkod] || [];
   if (parok.length) {
     g.push(`<button class="btn rowActionBtn act-pair" data-pair-toggle="${escapeHtml(r.vonalkod)}">⇄ Lehetséges eltérés-pár (${parok.length})</button>`);
