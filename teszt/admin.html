@@ -3474,70 +3474,75 @@ function bindTableExtras_(wrap, leltarId, container) {
     }
   }, true);
 
-  wrap.querySelectorAll("tr.tblRow").forEach(tr => {
-    tr.addEventListener("click", async (ev) => {
-      if (ev.target.closest("button, input, a, .rowPanel")) return;
-      const bc = tr.dataset.barcode;
-      const m = getRowColors_(leltarId);
-      const most = m[bc];
-      const aktiv = container._pairMode ? kovetkezoParSzin_(leltarId) : (container._activeColorIdx || 0);
-      const radir = !container._pairMode && container._activeColorIdx === -1;
+  wrap.querySelectorAll("tr.tblRow").forEach(tr => bindTableRow_(tr, wrap, leltarId, container));
+}
 
-      // Jelölés levétele. Párosítás módban MINDEN már jelölt sor
-      // kattintása levétel — akkor is, ha a rendszer időközben már a
-      // következő színnél tart (egy kész pár tagjára visszakattintva is
-      // egyszerűen lekerül a jelölés, nem kap új színt). Színválasztóval
-      // dolgozva a levétel az azonos színre és a radírra vonatkozik; más
-      // színnel az átszínezés a logikus.
-      if (most !== undefined && (container._pairMode || radir || most === aktiv)) {
-        const tarsak = szinnelJeloltek_(leltarId, most).filter(x => x !== bc);
-        setRowColor_(leltarId, bc, null);
-        alkalmazSorSzin_(tr, leltarId, bc);
-        if (container._frissitSzinValaszto) container._frissitSzinValaszto();
-        if (tarsak.length) {
-          const mind = await showConfirm(
-            `Ehhez a jelöléshez még ${tarsak.length} másik tétel tartozik. Azokról is levegyem a színt?`,
-            { yesLabel: "Igen, mindet", positive: true });
-          if (mind) {
-            tarsak.forEach(x => {
-              setRowColor_(leltarId, x, null);
-              const sor = wrap.querySelector(`tr.tblRow[data-barcode="${CSS.escape(x)}"]`);
-              if (sor) alkalmazSorSzin_(sor, leltarId, x);
-            });
-            if (container._frissitSzinValaszto) container._frissitSzinValaszto();
-          }
-        }
-        return;
-      }
-      if (radir) return;                 // színtelen sor + radír: nincs teendő
-      setRowColor_(leltarId, bc, aktiv);
+// Egy táblázat-sor saját eseményei (színezés kattintásra, megjegyzés
+// mentése). Külön függvény, mert az élő frissítés egyenként cseréli a
+// megváltozott sorokat, és az újakat is ugyanígy kell bekötni.
+function bindTableRow_(tr, wrap, leltarId, container) {
+  tr.addEventListener("click", async (ev) => {
+    if (ev.target.closest("button, input, a, .rowPanel")) return;
+    const bc = tr.dataset.barcode;
+    const m = getRowColors_(leltarId);
+    const most = m[bc];
+    const aktiv = container._pairMode ? kovetkezoParSzin_(leltarId) : (container._activeColorIdx || 0);
+    const radir = !container._pairMode && container._activeColorIdx === -1;
+
+    // Jelölés levétele. Párosítás módban MINDEN már jelölt sor
+    // kattintása levétel — akkor is, ha a rendszer időközben már a
+    // következő színnél tart (egy kész pár tagjára visszakattintva is
+    // egyszerűen lekerül a jelölés, nem kap új színt). Színválasztóval
+    // dolgozva a levétel az azonos színre és a radírra vonatkozik; más
+    // színnel az átszínezés a logikus.
+    if (most !== undefined && (container._pairMode || radir || most === aktiv)) {
+      const tarsak = szinnelJeloltek_(leltarId, most).filter(x => x !== bc);
+      setRowColor_(leltarId, bc, null);
       alkalmazSorSzin_(tr, leltarId, bc);
       if (container._frissitSzinValaszto) container._frissitSzinValaszto();
-    });
+      if (tarsak.length) {
+        const mind = await showConfirm(
+          `Ehhez a jelöléshez még ${tarsak.length} másik tétel tartozik. Azokról is levegyem a színt?`,
+          { yesLabel: "Igen, mindet", positive: true });
+        if (mind) {
+          tarsak.forEach(x => {
+            setRowColor_(leltarId, x, null);
+            const sor = wrap.querySelector(`tr.tblRow[data-barcode="${CSS.escape(x)}"]`);
+            if (sor) alkalmazSorSzin_(sor, leltarId, x);
+          });
+          if (container._frissitSzinValaszto) container._frissitSzinValaszto();
+        }
+      }
+      return;
+    }
+    if (radir) return;                 // színtelen sor + radír: nincs teendő
+    setRowColor_(leltarId, bc, aktiv);
+    alkalmazSorSzin_(tr, leltarId, bc);
+    if (container._frissitSzinValaszto) container._frissitSzinValaszto();
   });
 
   // Megjegyzés mentése, ha elhagyjuk a mezőt és változott.
-  wrap.querySelectorAll(".rowNoteInput").forEach(inp => {
-    inp.dataset.orig = inp.value;
-    // A buborék a cella data-full értékét mutatja — gépelés közben is
-    // együtt kell mozognia a mezővel.
-    inp.addEventListener("input", () => {
+  const inp = tr.querySelector(".rowNoteInput");
+  if (!inp) return;
+  inp.dataset.orig = inp.value;
+  // A buborék a cella data-full értékét mutatja — gépelés közben is
+  // együtt kell mozognia a mezővel.
+  inp.addEventListener("input", () => {
+    const cella = inp.closest(".tblNote");
+    if (cella) cella.dataset.full = inp.value;
+  });
+  inp.addEventListener("blur", async () => {
+    const uj = (inp.value || "").trim();
+    if (uj === (inp.dataset.orig || "").trim()) return;
+    inp.dataset.orig = uj;
+    if (!uj) return;
+    try {
+      await apiPost({ action: "add_item_note", leltar_id: leltarId, barcode: inp.dataset.noteFor, megjegyzes: uj });
       const cella = inp.closest(".tblNote");
-      if (cella) cella.dataset.full = inp.value;
-    });
-    inp.addEventListener("blur", async () => {
-      const uj = (inp.value || "").trim();
-      if (uj === (inp.dataset.orig || "").trim()) return;
-      inp.dataset.orig = uj;
-      if (!uj) return;
-      try {
-        await apiPost({ action: "add_item_note", leltar_id: leltarId, barcode: inp.dataset.noteFor, megjegyzes: uj });
-        const cella = inp.closest(".tblNote");
-        if (cella) cella.dataset.full = uj;
-        inp.classList.add("saved");
-        setTimeout(() => inp.classList.remove("saved"), 1200);
-      } catch (e) { showToast("A megjegyzés mentése nem sikerült: " + e.message, "error"); }
-    });
+      if (cella) cella.dataset.full = uj;
+      inp.classList.add("saved");
+      setTimeout(() => inp.classList.remove("saved"), 1200);
+    } catch (e) { showToast("A megjegyzés mentése nem sikerült: " + e.message, "error"); }
   });
 }
 
@@ -4230,6 +4235,15 @@ function updateReportLiveInPlace_(leltarId, container, report, opts) {
   container._groupSig = groupSig;
 
   container._diffFullData = elteresekLive;
+
+  // TÁBLÁZAT NÉZETBEN a lista <tr> sorokból áll (szűrve, rendezve, akár
+  // 600 sor) — az alábbi kártyás frissítés ezeket kártyára cserélné, a
+  // 150. utániakat pedig törölné, amitől szétesik a táblázat.
+  if (isOpen && container._viewMode === "table") {
+    frissitTablatHelyben_(wrap, elteresekLive, showActions, isOpen, leltarId, container);
+    return;
+  }
+
   const renderedCount = container._diffRenderedCount || elteresekLive.length;
   const windowData = elteresekLive.slice(0, renderedCount);
 
@@ -4271,6 +4285,67 @@ function updateReportLiveInPlace_(leltarId, container, report, opts) {
       if (btn) btn.textContent = `Továbbiak betöltése (${elteresekLive.length - renderedCount} hátra)`;
     }
   }
+}
+
+// A táblázat nézet élő frissítése HELYBEN: a megváltozott sorokat
+// táblázat-sorként rajzoljuk újra, az eltűnteket kivesszük, az újakat —
+// ha átmennek a fejléc-szűrőkön — a végére tesszük. A sorrendet munka
+// közben nem keverjük meg (a következő rendezés már a friss adatokon fut),
+// és a sor alatti, épp nyitott panel is megmarad.
+function frissitTablatHelyben_(wrap, elteresekLive, showActions, isOpen, leltarId, container) {
+  // Új az a tétel, ami eddig nem volt a listában — a 600 soros korlát
+  // miatt ki nem rajzolt sorokat nem szabad "újként" hozzáfűzni.
+  const eddigi = new Set((container._tableRows || []).map(r => String(r.vonalkod)));
+  container._tableRows = elteresekLive;
+  const tbody = wrap.querySelector("table.diffTable > tbody");
+  if (!tbody) { renderRowsInto_(wrap, elteresekLive, showActions, isOpen, leltarId, container); return; }
+  const friss = {};
+  elteresekLive.forEach(r => { friss[String(r.vonalkod)] = r; });
+  const szinek = getRowColors_(leltarId);
+  // A sor HTML-je két <tr> (maga a sor + a panel-sor) — csak táblázaton
+  // belül értelmezhető, ezért egy ideiglenes táblában bontjuk elemekre.
+  const sorElemek_ = (r) => {
+    const t = document.createElement("template");
+    t.innerHTML = `<table><tbody>${renderTableRowHtml_(r, showActions, isOpen, leltarId, szinek)}</tbody></table>`;
+    return Array.from(t.content.querySelectorAll("tbody > tr"));
+  };
+  const bekot_ = (tr) => {
+    bindDiffRowEvents(tr, leltarId, container, showActions, isOpen);
+    bindTableRow_(tr, wrap, leltarId, container);
+  };
+
+  const megvan = new Set();
+  tbody.querySelectorAll("tr.tblRow").forEach(tr => {
+    const bc = tr.dataset.barcode;
+    const r = friss[bc];
+    const kov = tr.nextElementSibling;
+    const panelSor = (kov && kov.classList.contains("tblPanelRow")) ? kov : null;
+    if (!r) { if (panelSor) panelSor.remove(); tr.remove(); return; }
+    megvan.add(bc);
+    if (tr.dataset.sig === rowSignature_(r)) return;
+    const ujTr = sorElemek_(r)[0];
+    tr.replaceWith(ujTr);
+    bekot_(ujTr);
+    // A lenyitható panelek a régi adatokból készültek: ha egyik sincs
+    // nyitva, kiürítjük, így a következő kattintás már a frissből építi.
+    const cella = panelSor && panelSor.querySelector(".tblPanelCell");
+    if (cella && !Array.from(cella.querySelectorAll(".rowPanel")).some(p => p.style.display && p.style.display !== "none")) {
+      cella.innerHTML = "";
+    }
+  });
+  const ujak = tblAlkalmazSzuro_(elteresekLive, container)
+    .filter(r => !megvan.has(String(r.vonalkod)) && !eddigi.has(String(r.vonalkod)));
+  ujak.forEach(r => {
+    const [ujTr, ujPanel] = sorElemek_(r);
+    tbody.appendChild(ujTr);
+    if (ujPanel) tbody.appendChild(ujPanel);
+    bekot_(ujTr);
+  });
+  // A panelek és az Excel-export is ebből a listából dolgozik — friss
+  // adatokkal, ugyanabban a sorrendben, az új tételekkel a végén.
+  container._exportRows = (container._exportRows || [])
+    .map(x => friss[String(x.vonalkod)]).filter(Boolean).concat(ujak);
+  if (container._updateSelectionUi) container._updateSelectionUi();
 }
 
 // Automatikus, csendes frissítés (nincs manuális gomb) — csak azt
