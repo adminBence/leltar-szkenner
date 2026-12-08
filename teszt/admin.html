@@ -2105,7 +2105,8 @@ function renderFullReport(container, report, opts) {
       setSection("pendingCard", true);
       setSection("okCard", true);
       const lm = container.querySelector("#diffLoadMoreWrap");
-      if (lm) lm.style.display = "";
+      // Táblázat nézetben nincs „Továbbiak betöltése”: a táblázat mindent mutat.
+      if (lm) lm.style.display = (isOpen && container._viewMode === "table") ? "none" : "";
       const vb = container.querySelector("#createVerifyBtn");
       if (vb && vb.parentElement) vb.parentElement.style.display = "";
       container._tableRows = elteresek;
@@ -2206,6 +2207,10 @@ function renderFullReport(container, report, opts) {
   const exportBtn = container.querySelector("#exportBtn");
   const frissitNezetGombok_ = () => {
     const tabla = container._viewMode === "table";
+    // A táblázat egyszerre mutatja a teljes listát (max. 600 sort), így ott
+    // nincs mit „továbbiként” betölteni — a gomb csak a kártyás nézetben kell.
+    const lm = container.querySelector("#diffLoadMoreWrap");
+    if (lm && !(container._searchQuery || "").trim()) lm.style.display = (tabla && isOpen) ? "none" : "";
     if (viewBtn) viewBtn.textContent = tabla ? "▤ Kártyás nézet" : "📋 Táblázat nézet";
     if (pairBtn) pairBtn.style.display = tabla ? "inline-block" : "none";
     if (exportBtn) exportBtn.style.display = tabla ? "inline-block" : "none";
@@ -2626,6 +2631,9 @@ function bindSimpleLoadMore_(container, btnId, wrapId, wrapperDivId, dataKey, co
 }
 
 function loadMoreDiffRows_(container, leltarId, showActions, isOpen) {
+  // Táblázat nézetben a táblázat már a teljes listát mutatja: kártyát
+  // nem fűzünk alá, az szétszedné a nézetet.
+  if (isOpen && container._viewMode === "table") return;
   const wrap = container.querySelector("#diffListWrap");
   const fullData = container._diffFullData || [];
   const renderedCount = container._diffRenderedCount || 0;
